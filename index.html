@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PWA16517 | ระบบตรวจวัดแรงดันน้ำ</title>
+<meta name="description" content="แรงดันน้ำล่าสุด สถิติย้อนหลัง และดาวน์โหลด CSV ของจุดวัด PWA16517">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#now">ข้ามไปยังเนื้อหา</a>
+
+<div class="strip"><div class="wrap">
+  <span id="clock"></span>
+  <span class="tools">
+    <span>ขนาดตัวอักษร:</span>
+    <button type="button" data-size="1" aria-label="ตัวอักษรขนาดปกติ">ก</button>
+    <button type="button" data-size="1.12" aria-label="ตัวอักษรขนาดใหญ่" class="s2">ก</button>
+    <button type="button" data-size="1.25" aria-label="ตัวอักษรขนาดใหญ่มาก" class="s3">ก</button>
+    <span class="gap">ความตัดกันของสี:</span>
+    <button type="button" class="c c1" data-contrast="" aria-label="สีปกติ">C</button>
+    <button type="button" class="c c2" data-contrast="white" aria-label="ตัวอักษรขาวพื้นดำ">C</button>
+    <button type="button" class="c c3" data-contrast="yellow" aria-label="ตัวอักษรเหลืองพื้นดำ">C</button>
+  </span>
+</div></div>
+
+<header class="nav"><div class="wrap">
+  <a class="brand" href="./">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2c6.300 8 9.500 13 9.500 17.300a9.500 9.500 0 0 1-19 0C6.500 15 9.700 10 16 2z" fill="currentColor"/></svg>
+    <span><b>ระบบตรวจวัดแรงดันน้ำ</b><small>Water Pressure Monitoring · PWA16517</small></span>
+  </a>
+  <nav aria-label="เมนูหลัก">
+    <a href="#now">แรงดันล่าสุด</a><a href="#history">กราฟย้อนหลัง</a><a href="#stats">ตารางสถิติ</a>
+  </nav>
+</div></header>
+
+<div id="demoBar" class="notice demo" hidden><div class="wrap"><b>ข้อมูลจำลอง</b> ตัวเลขทั้งหมดในหน้านี้สร้างขึ้นเพื่อแสดงตัวอย่าง ไม่ใช่ค่าที่วัดจริง <a href="./">ดูข้อมูลจริง</a></div></div>
+
+<main>
+<section id="now" class="hero"><div class="wrap hero-grid">
+  <div class="card gauge-card">
+    <h1 id="station"></h1>
+    <svg id="gauge" viewBox="0 0 320 190" role="img" aria-label="มาตรวัดแรงดันน้ำ"></svg>
+    <div class="reading"><strong id="nowValue">--</strong><span id="nowUnit">bar</span></div>
+    <p id="nowNote" class="muted">กำลังโหลดข้อมูล</p>
+  </div>
+  <div class="now-side">
+    <div id="nowStatus" class="status none" role="status"><i aria-hidden="true"></i><div><b>กำลังโหลด</b><span></span></div></div>
+    <dl id="units" class="units"></dl>
+  </div>
+</div></section>
+
+<section class="band" aria-label="เลือกช่วงเวลา"><div class="wrap">
+  <div class="presets" id="presets" role="group" aria-label="ช่วงเวลา">
+    <button type="button" data-r="today">วันนี้</button><button type="button" data-r="7">7 วัน</button><button type="button" data-r="30">30 วัน</button><button type="button" data-r="month">เดือนนี้</button><button type="button" data-r="year">ปีนี้</button><button type="button" data-r="all">ทั้งหมด</button>
+  </div>
+  <form id="custom" class="custom">
+    <label>ตั้งแต่ <input type="date" id="from" required></label>
+    <label>ถึง <input type="date" id="to" required></label>
+    <button type="submit">แสดง</button>
+  </form>
+  <label class="unit-pick">หน่วย
+    <select id="unit"><option value="bar">bar</option><option value="mpa">MPa</option><option value="kg">kg/cm²</option><option value="psi">psi</option><option value="m">เมตรน้ำ</option></select>
+  </label>
+  <button type="button" id="dlRaw" class="download" disabled>ดาวน์โหลด CSV</button>
+</div></section>
+
+<div id="loadBar" class="notice warn" hidden><div class="wrap"><span id="loadMsg"></span> <button type="button" id="retry">ลองใหม่</button></div></div>
+
+<section id="history" class="wrap block">
+  <div class="block-head"><h2>แรงดันน้ำย้อนหลัง</h2><p id="rangeText" class="muted"></p></div>
+  <div id="tiles" class="tiles"></div>
+  <div class="card chart-card">
+    <div class="legend"><span><i class="k-line"></i>ค่าเฉลี่ย</span><span><i class="k-band"></i>ช่วงต่ำสุด-สูงสุด</span><span id="binText" class="muted"></span></div>
+    <div id="chart" class="chart" tabindex="0" role="group" aria-label="กราฟแรงดันน้ำ ใช้ปุ่มลูกศรซ้ายขวาเพื่ออ่านค่า"></div>
+    <div id="empty" class="empty" hidden></div>
+  </div>
+</section>
+
+<section id="stats" class="stats-bg"><div class="wrap block">
+  <div class="block-head"><h2>ตารางสถิติ</h2>
+    <div class="group" id="group" role="group" aria-label="สรุปตาม">
+      <button type="button" data-g="hour">รายชั่วโมง</button><button type="button" data-g="day">รายวัน</button><button type="button" data-g="month">รายเดือน</button><button type="button" data-g="year">รายปี</button>
+    </div>
+    <button type="button" id="dlStats" class="link-btn" disabled>ดาวน์โหลดตารางนี้ (CSV)</button>
+  </div>
+  <div class="card table-wrap"><table>
+    <thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody>
+  </table></div>
+  <button type="button" id="more" class="link-btn" hidden></button>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <p><b>PWA16517</b> ระบบตรวจวัดแรงดันน้ำด้วย ESP32</p>
+  <p>หน้านี้เป็นระบบของจุดวัดนี้ ไม่ใช่เว็บไซต์ทางการของการประปาส่วนภูมิภาค <a id="repoLink">ไฟล์ข้อมูลทั้งหมดบน GitHub</a></p>
+</div></footer>
+
+<script src="config.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
