@@ -7,6 +7,10 @@ window.PWA_CONFIG = {
   repo:   'PWA16517-data',
   branch: 'main',
 
+  // ค่าสดจาก ESP32 ผ่าน MQTT (topic ต้องตรงกับ MQTT_TOPIC ใน config.h)
+  // เป็นเซิร์ฟเวอร์สาธารณะ ค่าสดจึงใช้ดูเท่านั้น ไม่รวมในสถิติและ CSV
+  live: { url: 'wss://broker.hivemq.com:8884/mqtt', topic: 'pwa16517/7f13f0df/live' },
+
   // วันแรกที่เริ่มเก็บข้อมูล (ค.ศ.-เดือน-วัน) ใช้กับปุ่ม "ทั้งหมด"
   startDate: '2026-12-26',
 
