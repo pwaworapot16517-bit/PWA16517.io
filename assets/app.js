@@ -201,27 +201,35 @@ function drawGauge(bar, dim) {
   g.setAttribute('aria-label', bar === null ? 'ไม่มีค่าแรงดัน' : `แรงดัน ${val(bar)} ${u.name} เส้นสีส้มคือเกณฑ์ต่ำและสูง`);
 }
 
-function renderNow(bad) {
-  const r = latest, end = r ? r.t + STEP : 0, ageMin = r ? Math.max(0, Math.round((Date.now() - end) / 60e3)) : 0;
-  const stale = r && ageMin > CFG.staleMinutes, has = r && r.avg !== null;
+let live = null, lastBad = false;      // ค่าสดล่าสุดจาก MQTT
+const LIVE_TIMEOUT = 10e3;            // ไม่มีค่าสดเกิน 10 วินาที กลับไปใช้ค่าจาก GitHub
+const setText = (e, v) => { if (e.textContent !== v) e.textContent = v; };
+
+function renderNow(bad = lastBad) {
+  lastBad = bad;
+  const isLive = !!live && Date.now() - live.at < LIVE_TIMEOUT;
+  const r = isLive ? live : latest, end = r && !isLive ? r.t + STEP : 0;
+  const ageMin = end ? Math.max(0, Math.round((Date.now() - end) / 60e3)) : 0;
+  const stale = !!r && ageMin > CFG.staleMinutes, has = !!r && r.avg !== null;
+  $('liveBadge').hidden = !isLive;
   $('nowValue').textContent = has ? val(r.avg) : '--';
   $('nowUnit').textContent = UNITS[unit].name;
-  document.querySelector('.reading').classList.toggle('old', !!stale);
+  document.querySelector('.reading').classList.toggle('old', stale);
   drawGauge(has ? r.avg : null, stale);
-  $('nowNote').textContent = r ? `ค่าเฉลี่ย ${CFG.intervalMin} นาที ถึง ${dateTime(end)}` : bad ? 'เชื่อมต่อ GitHub ไม่ได้' : 'ไม่มีข้อมูลในวันนี้และเมื่อวาน';
+  $('nowNote').textContent = isLive ? `ค่าสด ${iso(live.at).slice(11, 19)} น.` : r ? `ค่าเฉลี่ย ${CFG.intervalMin} นาที ถึง ${dateTime(end)}` : bad ? 'เชื่อมต่อ GitHub ไม่ได้' : 'ไม่มีข้อมูลในวันนี้และเมื่อวาน';
 
   let cls, icon, title, sub;
   if (!r) [cls, icon, title, sub] = bad ? ['none', '?', 'โหลดข้อมูลไม่สำเร็จ', 'ตรวจอินเทอร์เน็ต ระบบจะลองใหม่ให้เอง'] : ['none', '?', 'ยังไม่มีข้อมูลล่าสุด', 'เมื่อ ESP32 ส่งข้อมูลชุดแรก ค่าจะแสดงที่นี่'];
   else if (stale) [cls, icon, title, sub] = ['stale', '!', 'ขาดการติดต่อ', `ไม่มีข้อมูลใหม่มา ${ageMin >= 120 ? Math.floor(ageMin / 60) + ' ชั่วโมง' : ageMin + ' นาที'} ค่าที่แสดงเป็นค่าเดิม`];
   else {
     const s = STATUS[r.s]; [cls, icon, title] = [s.cls, s.icon, s.title];
-    sub = r.s === 'FAULT' ? `อ่านไฟได้ ${r.v} V ตรวจสายและไฟเลี้ยงเซนเซอร์` : `ช่วงล่าสุด ${val(r.min)} ถึง ${val(r.max)} ${UNITS[unit].name}`;
+    sub = r.s === 'FAULT' ? `อ่านไฟได้ ${r.v} V ตรวจสายและไฟเลี้ยงเซนเซอร์` : isLive ? 'รับค่าจากเครื่องวัดทุก 1 วินาที' : `ช่วงล่าสุด ${val(r.min)} ถึง ${val(r.max)} ${UNITS[unit].name}`;
   }
   const box = $('nowStatus');
   box.className = 'status ' + cls;
-  box.querySelector('i').textContent = icon;
-  box.querySelector('b').textContent = title;
-  box.querySelector('span').textContent = sub;
+  setText(box.querySelector('i'), icon);
+  setText(box.querySelector('b'), title);
+  setText(box.querySelector('span'), sub);
 
   $('units').replaceChildren(...Object.keys(UNITS).filter(k => k !== unit).map(k => {
     const u = UNITS[k], d = html('div'), dd = html('dd', '', has ? (r.avg * u.k).toFixed(u.d) : '--');
@@ -229,6 +237,58 @@ function renderNow(bad) {
     d.append(html('dt', '', { bar: 'บาร์', mpa: 'เมกะปาสคาล', kg: 'กก./ตร.ซม.', psi: 'ปอนด์/ตร.นิ้ว', m: 'ความสูงน้ำ' }[k]), dd);
     return d;
   }));
+}
+
+// ---------- ค่าสด: ตัวรับ MQTT 3.1.1 ขนาดเล็กผ่าน WebSocket (รับอย่างเดียว QoS 0) ----------
+function connectLive() {
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const str = s => { const b = enc.encode(s); return [b.length >> 8, b.length & 255, ...b]; };
+  const packet = (type, body) => new Uint8Array([type, body.length, ...body]);   // ทุกแพ็กเก็ตที่ส่งสั้นกว่า 128 ไบต์
+  let buf = new Uint8Array(0), ping, seen = Date.now();
+  const ws = new WebSocket(CFG.live.url, ['mqtt']);
+  ws.binaryType = 'arraybuffer';
+
+  ws.onopen = () => {
+    const id = 'web-' + Math.random().toString(36).slice(2, 12);
+    ws.send(packet(0x10, [...str('MQTT'), 4, 2, 0, 60, ...str(id)]));
+    ping = setInterval(() => {
+      if (Date.now() - seen > 75e3) ws.close();                 // เซิร์ฟเวอร์เงียบ ให้ต่อใหม่
+      else if (ws.readyState === 1) ws.send(new Uint8Array([0xC0, 0]));
+    }, 30e3);
+  };
+  ws.onmessage = e => {
+    seen = Date.now();
+    const add = new Uint8Array(e.data), all = new Uint8Array(buf.length + add.length);
+    all.set(buf); all.set(add, buf.length); buf = all;
+    for (;;) {                                                  // แพ็กเก็ตอาจมาไม่ครบหรือมาติดกัน
+      let len = 0, i = 1, mul = 1, byte = 128;
+      while (byte & 128) {
+        if (i >= buf.length) return;
+        if (i > 4) { ws.close(); return; }
+        byte = buf[i++]; len += (byte & 127) * mul; mul *= 128;
+      }
+      if (len > 4096) { ws.close(); return; }
+      if (buf.length < i + len) return;
+      const head = buf[0], body = buf.subarray(i, i + len);
+      buf = buf.slice(i + len);
+      if (head >> 4 === 2) {
+        if (body[1] !== 0) { ws.close(); return; }
+        ws.send(packet(0x82, [0, 1, ...str(CFG.live.topic), 0]));
+      } else if (head >> 4 === 3 && !(head & 1)) {              // ข้ามค่าที่เซิร์ฟเวอร์เก็บค้างไว้ (retained)
+        const n = body[0] << 8 | body[1];
+        if (dec.decode(body.subarray(2, 2 + n)) === CFG.live.topic) onLive(dec.decode(body.subarray(2 + n)));
+      }
+    }
+  };
+  ws.onclose = () => { clearInterval(ping); setTimeout(connectLive, 5000 + Math.random() * 5000); };
+}
+function onLive(text) {
+  let m;
+  try { m = JSON.parse(text); } catch { return; }
+  if (!m || !Object.hasOwn(STATUS, m.s) || !Number.isFinite(m.v)) return;
+  if (m.s === 'FAULT' ? m.bar !== null : !(Number.isFinite(m.bar) && m.bar >= 0 && m.bar <= CFG.fullScaleBar * 1.2)) return;
+  live = { at: Date.now(), avg: m.bar, v: m.v, s: m.s };
+  renderNow();
 }
 
 // ---------- สรุปค่า ----------
@@ -477,7 +537,7 @@ $('group').addEventListener('click', e => { const g = e.target.dataset.g; if (g)
 $('more').addEventListener('click', () => { shown += 300; renderTable(); });
 $('retry').addEventListener('click', load);
 $('unit').value = unit;
-$('unit').addEventListener('change', e => { unit = e.target.value; store.set('unit', unit); renderNow(false); if (!loading) renderRange(); });
+$('unit').addEventListener('change', e => { unit = e.target.value; store.set('unit', unit); renderNow(); if (!loading) renderRange(); });
 
 function setLook() {
   const size = store.get('size') || '1', c = store.get('contrast') || '';
@@ -510,5 +570,9 @@ async function refresh() {
   if (range.to === today() && !loading) load();
 }
 setInterval(refresh, 10e3);
+if (CFG.live && !DEMO) {
+  connectLive();
+  setInterval(() => { if (live && Date.now() - live.at >= LIVE_TIMEOUT) { live = null; renderNow(); } }, 2000);
+}
 document.addEventListener('visibilitychange', refresh);
 })();
